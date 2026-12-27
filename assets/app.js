@@ -18,14 +18,7 @@
   const FALLBACK_REPO = 'wakakap/learning_language_notes';
   const KEY = { cfg: 'll.config', pending: 'll.pending', cache: 'll.cache' };
 
-  const TYPE_COLOR = {
-    表达: '#E0674B', 语法: '#4D6BFE', 词汇: '#13A08E', 辨析: '#E0A21B',
-    读音: '#C2569B', 例句: '#7A61D6', 其他: '#7C818C',
-  };
-  const ASK = {
-    ja: { 表达: '用日语怎么说？', 例句: '用日语怎么说？', 词汇: '意思和用法？', 语法: '意思和接续？', 辨析: '怎么区分？', 读音: '怎么读？', 其他: '想一想' },
-    en: { 表达: '用英语怎么说？', 例句: '用英语怎么说？', 词汇: '意思和用法？', 语法: '意思和用法？', 辨析: '怎么区分？', 读音: '怎么读？', 其他: '想一想' },
-  };
+  const DEFAULT_ACCENT = '#7C818C';
   const STAMP = { 0: 'no', 1: 'mid', 2: 'yes', 3: 'easy' };
 
   // ================= 小工具 =================
@@ -135,7 +128,6 @@
         const card = {
           ...c,
           lang: c.lang || lang,
-          type: c.type || '其他',
           tags: Array.isArray(c.tags) ? c.tags : c.tags ? [c.tags] : [],
           examples: Array.isArray(c.examples) ? c.examples : [],
         };
@@ -239,7 +231,6 @@
     const any = (v) => [].concat(v);
     let pool = cards.filter((c) => !c.suspend);
     if (filter.lang) pool = pool.filter((c) => any(filter.lang).includes(c.lang));
-    if (filter.type) pool = pool.filter((c) => any(filter.type).includes(c.type));
     if (filter.tag) pool = pool.filter((c) => c.tags.some((t) => any(filter.tag).includes(t)));
     if (filter.ids) pool = pool.filter((c) => filter.ids.includes(c.id));
     shuffle(pool);
@@ -284,8 +275,8 @@
   }
 
   // ================= 渲染 =================
-  const accentOf = (c) => TYPE_COLOR[c.type] || TYPE_COLOR.其他;
-  const askOf = (c) => c.ask || (ASK[c.lang] || ASK.ja)[c.type] || '想一想';
+  const accentOf = () => DEFAULT_ACCENT;
+  const askOf = (c) => c.ask || '想一想';
   const langOf = (text, c) => (hasKana(text) ? 'ja' : c.lang === 'en' && /[a-z]{2}/i.test(plain(text)) ? 'en' : 'zh-CN');
   const sizeOf = (text) => { const n = plain(text).replace(/\s/g, '').length; return n <= 6 ? 'xl' : n <= 13 ? 'l' : n <= 26 ? 'm' : 's'; };
 
@@ -297,7 +288,7 @@
       !item.again && isLeech(s) ? '<span class="chip leech">难点</span>' : '',
       !item.again && s.reviews === 0 ? '<span class="chip flag">新</span>' : '',
     ].join('');
-    return `<div class="meta"><span class="chip">${esc(c.type)}</span>${flags}<span class="tags">${esc(c.tags.slice(0, 2).join(' · '))}</span>
+    return `<div class="meta">${flags}<span class="tags">${esc(c.tags.slice(0, 2).join(' · '))}</span>
       <span class="right"><span class="dots" title="阶段 S${Math.min(s.stage, 7)}">${dots}</span><span class="cid">${esc(c.id)}</span></span></div>`;
   }
 
@@ -717,10 +708,10 @@
     help() {
       console.log([
         'LL.review()                 重新开始今日复习',
-        'LL.practice({type, tag, lang, ids, limit})  自由练习（不计入），例：LL.practice({type:"读音"})',
+        'LL.practice({tag, lang, ids, limit})  自由练习（不计入），例：LL.practice({tag:"名人读音"})',
         'LL.due()                    列出今日到期（按优先级）',
         'LL.state("J-0001")          某张卡的阶段 / 到期 / 遗忘次数',
-        'LL.stats()                  各阶段、各类型记住率（README 第 5 节调参用）',
+        'LL.stats()                  各阶段记住率（README 第 5 节调参用）',
         'LL.pending()                待同步记录（TSV 文本）',
         'LL.copyPending()            复制待同步记录',
         'LL.clearPending()           清空本机待同步记录（确认已写进仓库后再用）',
@@ -733,7 +724,7 @@
     review: () => startReview(),
     practice: (f) => startPractice(f),
     due() {
-      const rows = dueList().map(({ c, s }) => ({ id: c.id, type: c.type, front: plain(c.front), stage: s.stage, due: s.due, lapses: s.lapses }));
+      const rows = dueList().map(({ c, s }) => ({ id: c.id, front: plain(c.front), stage: s.stage, due: s.due, lapses: s.lapses }));
       console.table(rows);
       return rows;
     },
@@ -741,7 +732,6 @@
     stats() {
       const st = new Map(cards.map((c) => [c.id, freshState(c)]));
       const byStage = {};
-      const byType = {};
       const add = (o, k, ok) => { (o[k] ||= { n: 0, ok: 0 }).n += 1; o[k].ok += ok; };
       for (const r of allLog().sort(byTime)) {
         const s = st.get(r.id);
@@ -749,14 +739,11 @@
         const before = applyReview(s, r);
         const ok = r.g >= 2 ? 1 : 0;
         add(byStage, before >= DONE ? '毕业' : `S${before}`, ok);
-        add(byType, byId.get(r.id).type, ok);
       }
       const fmt = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { 次数: v.n, 记住率: `${((v.ok / v.n) * 100).toFixed(1)}%` }]));
       console.log('按复习前阶段（目标 85%–90%；<80% 间隔×0.8，>95% 间隔×1.2）');
       console.table(fmt(byStage));
-      console.log('按类型');
-      console.table(fmt(byType));
-      return { byStage, byType };
+      return { byStage };
     },
     pending: () => toTSV(pending),
     copyPending,
